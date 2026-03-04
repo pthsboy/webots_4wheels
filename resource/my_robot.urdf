@@ -1,0 +1,6 @@
+<?xml version="1.0" ?>
+<robot name="MyRobot">
+    <webots>
+        <plugin type="my_robot_driver::MyRobotDriver" />
+    </webots>
+</robot>

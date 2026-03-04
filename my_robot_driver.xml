@@ -1,0 +1,4 @@
+<library path="MyRobotDriver">   <class type="my_robot_driver::MyRobotDriver" base_class_type="webots_ros2_driver::PluginInterface">
+        <description>My custom C++ Webots ROS 2 driver.</description>
+    </class>
+</library>
