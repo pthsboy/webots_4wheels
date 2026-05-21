@@ -20,7 +20,12 @@ setup(
         
         # --- 這是新增的！告訴編譯器打包機器人的 PROTO 藍圖 ---
         (os.path.join('share', package_name, 'protos'), glob('protos/*.proto')),
-    ],
+        (os.path.join('share', package_name, 'protos/create_textures'), glob('protos/create_textures/*.jpg')),
+        (os.path.join('share', package_name, 'protos/Realsense_meshes'), glob('protos/Realsense_meshes/*.dae')),
+        (os.path.join('share', package_name, 'textures/SofaLeather'), glob('textures/SofaLeather/*')),
+        (os.path.join('share', package_name, 'textures/WoodFloor'), glob('textures/WoodFloor/*')),
+        # 👇 新增這行：打包 config 資料夾裡的所有 YAML 檔 👇
+        (os.path.join('share', package_name, 'config'), glob('config/*.yaml') + glob('config/*.xml')),    ],
     install_requires=['setuptools'],
     zip_safe=True,
     maintainer='root',
@@ -30,6 +35,7 @@ setup(
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
+            'patrol = my_simple_slam.patrol_commander:main',
         ],
     },
 )
