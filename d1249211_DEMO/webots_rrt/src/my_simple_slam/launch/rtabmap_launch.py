@@ -118,6 +118,7 @@ def generate_launch_description():
             'subscribe_scan': True,  
             'use_sim_time': True,
             'approx_sync': True,
+            'approx_sync_max_interval': 0.2,
             
             'Grid/Sensor': '2',              
             'Grid/RangeMax': '4.0',          
@@ -125,7 +126,7 @@ def generate_launch_description():
             'Grid/MaxObstacleHeight': '0.4', 
             'Grid/NormalsSegmentation': 'false', 
             'Grid/RayTracing': 'true',
-
+            
             # 👇👇👇 關鍵修改：因為 EKF 已經完美了，我們強制大廚「不准亂修正」！ 👇👇👇
             'RGBD/NeighborLinkRefining': 'true', # 重新允許大廚修正地圖
             'Reg/Strategy': '1',                 # 1 = 強制使用 ICP (雷射對齊)，白牆的絕對剋星！
@@ -218,7 +219,7 @@ def generate_launch_description():
         local_frontier_detector_node,
         global_frontier_detector_node,
         filter_node,
-        # rviz_node,
+        rviz_node,
         launch.actions.RegisterEventHandler(
             event_handler=launch.event_handlers.OnProcessExit(
                 target_action=webots,

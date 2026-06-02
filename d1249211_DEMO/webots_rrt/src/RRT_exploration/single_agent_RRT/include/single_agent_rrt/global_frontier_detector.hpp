@@ -30,7 +30,7 @@
 #include "nanoflann_utils.hpp"
 
 #define MAX_LEAF 10
-#define POINT_CLOUD_SIZE 1000 // 100
+#define POINT_CLOUD_SIZE 1000 // 100  修改，原1000
 
 class GlobalFrontierDetector: public rclcpp::Node
 {
@@ -171,7 +171,7 @@ class GlobalFrontierDetector: public rclcpp::Node
         volatile bool reset_RRT_;
 
         // coordinates transform
-        tf2::BufferCore tf_buffer_;
+        tf2_ros::Buffer tf_buffer_;
         tf2_ros::TransformListener tf_listener_;
 
         // timers, publishers, subscribers, services

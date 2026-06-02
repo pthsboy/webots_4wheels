@@ -9,8 +9,8 @@
 
 LocalFrontierDetector::LocalFrontierDetector(const rclcpp::NodeOptions &options, const std::string& name)
     : Node(name, options),
-    RRT_(2 /*dim*/, this->pcloud_, {MAX_LEAF /* max leaf */}), RRT_viz_(this),
-    tf_buffer_(), tf_listener_(tf_buffer_)
+    RRT_(2, this->pcloud_, {MAX_LEAF}), RRT_viz_(this),
+    tf_buffer_(this->get_clock()), tf_listener_(tf_buffer_)
 {
     this->set_parameter(rclcpp::Parameter("use_sim_time", true));
 
@@ -37,8 +37,9 @@ LocalFrontierDetector::LocalFrontierDetector(const rclcpp::NodeOptions &options,
 //5/21 change RCLCPP_INFO to see
 void LocalFrontierDetector::map_callback(const nav_msgs::msg::OccupancyGrid & map)
 {
-    if (this->valid_map_)
+    if (this->valid_map_){
         //RCLCPP_INFO(this->get_logger(), "NAD: OLD MAP ORIGIN: x:%f, y:%f", this->map_->info.origin.position.x, this->map_->info.origin.position.y);
+    }
     this->map_ = std::make_shared<nav_msgs::msg::OccupancyGrid>(map);
     //RCLCPP_INFO(this->get_logger(), "NAD: NEW MAP ORIGIN: x:%f, y:%f", this->map_->info.origin.position.x, this->map_->info.origin.position.y);
 
@@ -54,7 +55,11 @@ void LocalFrontierDetector::map_callback(const nav_msgs::msg::OccupancyGrid & ma
 
 // initializes RRT with current robot's pose p_init
 bool LocalFrontierDetector::RRT_reset()
-{
+{   
+    if (!this->tf_buffer_.canTransform("map", "base_link", tf2::TimePointZero, tf2::durationFromSec(0.1))) {
+        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000, "Waiting for valid transform...");
+        return false;
+    }
     // RCLCPP_INFO(this->get_logger(), "NAD: resetting RRT!");
     // TODO: do I need to clear the tree?
     if (this->pcloud_index_ != 0) {
@@ -106,8 +111,8 @@ geometry_msgs::msg::Point LocalFrontierDetector::RRT_find_nearest_neighbor(const
 {
     // do a knn search
     const size_t num_results = 1;
-    size_t       ret_index;
-    double      out_dist_sqr;
+    size_t       ret_index = 0;
+    double      out_dist_sqr = 0.0;
 
     double query_pt[3] = {p_rand.x, p_rand.y, p_rand.z};
 
@@ -146,18 +151,20 @@ inline bool LocalFrontierDetector::within_expansion_dist(const geometry_msgs::ms
 
 LocalFrontierDetector::MAP_STATUS LocalFrontierDetector::grid_check(const geometry_msgs::msg::Point& p)
 {
-    size_t i = std::max<double>(0, (p.x - this->map_->info.origin.position.x)) / this->map_->info.resolution;
-    size_t j = std::max<double>(0, (p.y - this->map_->info.origin.position.y)) / this->map_->info.resolution;
-
-    // map is outdated
-    if (i >= this->map_->info.width || j >= this->map_->info.height)
-        return MAP_STATUS::OBSTACLE;
+    float resolution = this->map_->info.resolution;
+    float origin_x = this->map_->info.origin.position.x;
+    float origin_y = this->map_->info.origin.position.y;
     
-    size_t index = j*this->map_->info.width + i;
-    // RCLCPP_INFO(this->get_logger(), "NAD: grid status at p_cand: %d", this->map_->data[j*this->map_->info.width + i]);
-
-    assert((this->map_->data[index] == -1) || (this->map_->data[index] == 0) || (this->map_->data[index] == 100));
-
+    int grid_x = (p.x - origin_x) / resolution;
+    int grid_y = (p.y - origin_y) / resolution;
+    
+    // 👇 絕對不允許越界存取地圖陣列，超出地圖一律視為障礙物！
+    if (grid_x < 0 || grid_x >= (int)this->map_->info.width || 
+        grid_y < 0 || grid_y >= (int)this->map_->info.height) {
+        return MAP_STATUS::OBSTACLE; 
+    }
+    
+    size_t index = grid_y * this->map_->info.width + grid_x;
     return static_cast<MAP_STATUS>(this->map_->data[index]);
 }
 
@@ -261,62 +268,54 @@ LocalFrontierDetector::RRT_steer(const geometry_msgs::msg::Point& p_nearest, con
 // discards a found frontier point if it is contained in a buffer (hash table)
 void LocalFrontierDetector::detect_frontiers()
 {
+    if (!this->valid_map_) {
+        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000, "Waiting for map...");
+        return; 
+    }
+    
     if (this->reset_RRT_) {
-        if (RRT_reset())
-            this->reset_RRT_ = false;
-        else
-            return;
+        bool success = this->RRT_reset();
+        if (!success) {
+            return; 
+        }
+        this->reset_RRT_ = false;
     }
 
-    // auto seed = std::chrono::steady_clock::now().time_since_epoch().count();
-    std::random_device seed; // obtain a random number from hardware
-
-    // RCLCPP_INFO(this->get_logger(), "NAD: map width: %d", this->map_->info.width);
-    // RCLCPP_INFO(this->get_logger(), "NAD: map height: %d", this->map_->info.height);
-
-    // distribution over closed interval
+    std::random_device seed; 
     std::uniform_int_distribution d_row(0, (int)(this->map_->info.width)-1);
     std::uniform_int_distribution d_col(0, (int)(this->map_->info.height)-1);
-    // auto gen_row = std::bind(d_row, std::mt19937(seed));
-    // auto gen_col = std::bind(d_col, std::mt19937(seed));
     auto gen_row = std::bind(d_row, std::mt19937(seed()));
     auto gen_col = std::bind(d_col, std::mt19937(seed()));
 
-    // randomly sample points and build RRT tree until frontier is found
     int32_t i, j;
+    geometry_msgs::msg::Point p_rand, p_nearest, p_new;
+    
+    // 👇 新增計數器：防止找不到點時陷入死迴圈撐爆記憶體
+    int max_iterations = 2000;
+    int attempts = 0;
 
-    geometry_msgs::msg::Point p_rand;
-    geometry_msgs::msg::Point p_nearest;
-    geometry_msgs::msg::Point p_new;
-    while (!this->reset_RRT_)
+    while (!this->reset_RRT_ && attempts < max_iterations)
     {
+        attempts++; // 每次嘗試次數 +1
+
         i = gen_row();
         j = gen_col();
 
-        // RCLCPP_INFO(this->get_logger(), "NAD: map value: i:%d, j:%d, val: %d", i, j, this->map_->data[j*this->map_->info.width + i]);
-        // sample point p from free space
         if (this->map_->data[j*this->map_->info.width + i] == MAP_STATUS::FREE)
         {
-            // The origin of the map [m, m, rad]. This is the real-world pose of the cell (0,0) in the map.
             p_rand.x = this->map_->info.origin.position.x + i*this->map_->info.resolution;
             p_rand.y = this->map_->info.origin.position.y + j*this->map_->info.resolution;
 
-            // RCLCPP_INFO(this->get_logger(), "NAD: random point: x:%f, y:%f", p_rand.x, p_rand.y);
-
             p_nearest = RRT_find_nearest_neighbor(p_rand);
-            // RCLCPP_INFO(this->get_logger(), "NAD: nearest point: x:%f, y:%f", p_nearest.x, p_nearest.y);
-
             auto [p_new_ptr, p_new_status] = RRT_steer(p_nearest, p_rand);
-            // no point found or we hit an obstacle in that direction
+            
             if (p_new_ptr == nullptr)
                 continue;
             p_new = *(p_new_ptr.get());
-            RCLCPP_INFO(this->get_logger(), "NAD: new point: x:%f, y:%f", p_new.x, p_new.y);
 
-            if (p_new_status == MAP_STATUS::UNKNOWN) { //&& !RRT_is_outdated_frontier(p_new)) {
+            if (p_new_status == MAP_STATUS::UNKNOWN) { 
                 publish_frontier(p_new);
-                this->reset_RRT_ = true;
-                break;
+                break; // 找到就安全退出
             }
             else // FREE SPACE 
                 RRT_add_point(p_new);

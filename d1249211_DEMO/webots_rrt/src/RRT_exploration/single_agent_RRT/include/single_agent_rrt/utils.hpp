@@ -30,7 +30,8 @@ namespace utils {
         return std::fabs(a - b) <= DBL_EPSILON;
     }
 
-    geometry_msgs::msg::TransformStamped::SharedPtr get_robot_position(tf2::BufferCore* tf_buffer)
+    geometry_msgs::msg::TransformStamped::SharedPtr 
+get_robot_position(tf2_ros::Buffer* tf_buffer)
     {
         geometry_msgs::msg::TransformStamped robot2map;
 

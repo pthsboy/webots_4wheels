@@ -68,15 +68,24 @@ class MySimpleDriver:
     
     # 新增這個函數：AEB 雷達測距 
     def scan_callback(self, msg):
-        # 過濾掉 NaN (盲區) 或大於 10 公尺的雜訊
         valid_ranges = [r for r in msg.ranges if not math.isnan(r) and 0.05 < r < 10.0]
+        
         if valid_ranges:
+            # 1. 先算出 min_dist
             min_dist = min(valid_ranges)
-            # 如果正前方距離小於 18 公分，觸發緊急煞車！
+            
+            # 2. 判斷是否要印出警告
+            if self.emergency_stop and self.target_linear > 0.0:
+                self.node.get_logger().warn(f"💥 AEB 介入！最近距離為 {min_dist:.2f} m")
+                
+            # 3. 更新煞車狀態
             if min_dist < 0.15:
                 self.emergency_stop = True
             else:
                 self.emergency_stop = False
+        else:
+            # 如果沒有讀到任何有效距離，確保不要卡在死鎖狀態
+            self.emergency_stop = False
 
     def step(self):
         rclpy.spin_once(self.node, timeout_sec=0)

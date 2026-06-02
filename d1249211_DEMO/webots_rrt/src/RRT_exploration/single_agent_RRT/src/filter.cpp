@@ -9,7 +9,7 @@
 
 Filter::Filter(const rclcpp::NodeOptions &options, const std::string& name)
     : Node(name, options),
-    tf_buffer_(std::make_shared<rclcpp::Clock>()), tf_listener_(tf_buffer_)
+    tf_buffer_(this->get_clock()), tf_listener_(tf_buffer_)
 {
     this->set_parameter(rclcpp::Parameter("use_sim_time", true));
 
@@ -230,7 +230,8 @@ void Filter::cluster_frontiers(std::vector<geometry_msgs::msg::Point> points)
     std::vector<FrontierCluster> clusters;
 
     for (const auto& cluster : cluster_indices)
-    {
+    {   
+        frontier = FrontierCluster();
         for (const auto& idx : cluster.indices) {
             p.x = (*cloud)[idx].x;
             p.y = (*cloud)[idx].y;
@@ -241,8 +242,8 @@ void Filter::cluster_frontiers(std::vector<geometry_msgs::msg::Point> points)
         calculate_cluster_center(frontier);
 
         geometry_msgs::msg::TransformStamped::SharedPtr robot2map_tf = utils::get_robot_position(&tf_buffer_);
-        // if (robot2map_tf == nullptr)
-        //     return false;
+        if (robot2map_tf == nullptr)
+            return;
         auto robot2map = *(robot2map_tf.get());
         geometry_msgs::msg::Point pose;
         pose.x = robot2map.transform.translation.x;
@@ -315,17 +316,23 @@ void Filter::goal_response_callback(const GoalHandleNavigate::WrappedResult &res
 {
     if (result.code == rclcpp_action::ResultCode::SUCCEEDED) {
         RCLCPP_INFO(this->get_logger(), "Goal reached.");
-    }    
-    else {
-        RCLCPP_INFO(this->get_logger(), "Goal failed or was canceled.");
+    } else {
+        RCLCPP_WARN(this->get_logger(), "Goal failed or was canceled. Trying next frontier.");
+        // ✅ 清空舊的 cluster queue，讓下次 filter 重新從 frontier_queue 聚類
+        this->cluster_queue_ = {};
     }
-    // TODO: remove this
     goal_ongoing = false;
 }
 
 // TODO: move to task allocator
 void Filter::send_goal(const geometry_msgs::msg::Point& frontier)
-{
+{   
+    if (!nav2_client_->action_server_is_ready()) {
+        RCLCPP_WARN(this->get_logger(), "Nav2 action server not ready, skipping goal.");
+        goal_ongoing = false;  // 重置 flag，下次 filter_frontiers 才能繼續
+        return;
+    }
+  
     geometry_msgs::msg::PoseStamped goal_pose;
     goal_pose.pose.position.x = frontier.x;
     goal_pose.pose.position.y = frontier.y; 
